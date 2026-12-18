@@ -293,3 +293,38 @@ meet the two percentage targets. The user subsequently authorized a push with th
 limitations preserved. This remains a v2 test candidate, without a claim that all effect
 targets have passed.
 Claude remains unverified and is no longer a required host test for this upgrade.
+
+## Project-root memory layout verification (2026-12-18)
+
+This section records the local run for the three-directory project-memory layout branch
+(baseline `e9ff1c0`), including fixes from the first independent review round. It does not
+replace or revise any historical measurement above. Environment: Windows, Python 3.12.10,
+synthetic temporary fixtures only; no model evaluation, network access, installation,
+commit or global configuration changes.
+
+Actual commands and results from this working tree:
+
+- `python -m unittest discover -s tests -v`: 93 tests passed. The original 75 regression
+  tests remain (the outdated nested-bind host `.gitignore` assertion was updated to the
+  new `schema/.gitignore` contract and replaced by added recovery checks), plus CLI
+  regressions for empty/existing projects, repeat init/`--force`, conflicts without side
+  effects, legacy libraries in place, explicit/project-mode and nested bind, recovery
+  targeting, link/junction hijack rejection, Chinese decision recording with cross-process
+  retrieval and evidence resolution, check/doctor diagnostics, per-layer ownership and
+  init-bypass rejection, linked parallel-library detection, explicit-source secret
+  diagnostics, early project_root mismatch plus manual adjustment, `.gitignore` negation
+  conflicts and byte-preserving binding/rollback.
+- `python scripts/validate_skill.py .` passed for the skill directory.
+- `python scripts/evaluate.py --mode offline --output .eval-runs/offline.json`: 20
+  scenarios, `top3_recall` 1.0, `retrieval_gate_passed` true (synthetic lexical retrieval
+  only; no real-agent or repair-success claim).
+- `python scripts/package_skill.py`: status ok, version 2.0.0, 42 files, extracted
+  validation passed.
+
+Observed remaining risks: Windows junctions were exercised with real directory junctions;
+file symlink creation may require privileges on some hosts and is skipped there when
+unavailable. Legacy recognition intentionally requires genuine per-layer markers (or a
+complete v2 configuration identity), so heavily rewritten old libraries without
+configuration may need explicit path or marker reconciliation. The `.gitignore` effectiveness
+check covers managed `.state` rules conservatively and cannot replace running `git
+check-ignore` on unusual custom rule sets.

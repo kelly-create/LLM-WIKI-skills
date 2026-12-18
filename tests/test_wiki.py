@@ -433,12 +433,70 @@ class WikiTests(unittest.TestCase):
     def test_binding_preserves_user_instructions_and_repeats(self):
         host_file = self.base / "AGENTS.md"
         host_file.write_text("# Existing instructions\nKeep this.\n", encoding="utf-8")
+        host_ignore = self.base / ".gitignore"
+        host_ignore.write_text("keep-me\n", encoding="utf-8")
         self.wiki.bind()
         first = host_file.read_text(encoding="utf-8")
         self.wiki.bind()
         self.assertEqual(first, host_file.read_text(encoding="utf-8"))
         self.assertIn("Keep this.", first)
-        self.assertIn("schema/.state/", (self.base / ".gitignore").read_text())
+        self.assertIn("kb/schema/AGENTS.md", first)
+        self.assertEqual("keep-me\n", host_ignore.read_text(encoding="utf-8"))
+        self.assertFalse((self.base / "schema").exists())
+        self.assertIn(".state/", (self.root / "schema/.gitignore").read_text(encoding="utf-8"))
+        self.assertTrue(any((self.root / "schema/.state/transactions").glob("*.json")))
+
+    def test_nested_bind_transaction_is_protected_and_recoverable(self):
+        agents = self.base / "AGENTS.md"
+        agents.write_text("# Original instructions\n", encoding="utf-8")
+        commit = Store.commit
+        def interrupt(store, changes, expected, *args, **kwargs):
+            return commit(store, changes, expected, *args, fail_after=1, **kwargs)
+        with patch.object(Store, "commit", interrupt), self.assertRaises(WikiError):
+            self.wiki.bind("codex")
+        self.assertFalse((self.base / "schema").exists())
+        with self.assertRaises(WikiError):
+            self.wiki.search("anything")
+        self.wiki.recover()
+        operation_id = next(journal["operation_id"] for journal in
+                            (load_json(path.read_text(encoding="utf-8"))
+                             for path in (self.root / "schema/.state/transactions").glob("*.json"))
+                            if journal.get("base") == "project")
+        self.assertIn("llm-wiki:begin", agents.read_text(encoding="utf-8"))
+        self.wiki.recover(operation_id, rollback=True)
+        self.assertEqual("# Original instructions\n", agents.read_text(encoding="utf-8"))
+
+    def test_content_record_supports_decisions_without_failure_fields(self):
+        item = self.wiki.record({"title": "选择配置方式", "kind": "decision",
+                                 "content": "部署配置统一由模板生成，修改流程需要评审。", "tags": ["配置"]})
+        doc = self.wiki.find(item["id"])
+        self.assertEqual("decision", doc["metadata"]["kind"])
+        self.assertEqual("needs-verification", doc["metadata"]["status"])
+        self.assertEqual("observed", doc["metadata"]["confidence"])
+        self.assertIn("部署配置统一由模板生成", doc["body"])
+        self.assertNotIn("Root cause", doc["body"])
+        hits = self.wiki.search("统一模板")["hits"]
+        self.assertEqual(item["id"], hits[0]["id"])
+        self.assertFalse(hits[0]["actionable"])
+        self.assertTrue(self.wiki.check()["healthy"])
+
+    def test_project_mode_scopes_secret_scan_to_three_layers(self):
+        project = self.base / "proj"
+        (project / "src").mkdir(parents=True)
+        (project / "src/app.py").write_text("print('hello')\n", encoding="utf-8")
+        synthetic = "synthetic" + "-value-" * 3
+        (project / ".env").write_text("API_" + "KEY=" + synthetic + "\n", encoding="utf-8")
+        wiki = Wiki(project)
+        result = wiki.init()
+        self.assertEqual("project", result["root_mode"])
+        self.assertTrue(wiki.check()["healthy"])
+        self.assertTrue(wiki.check(doctor=True)["healthy"])
+        strict = wiki.check(strict_root=True)
+        self.assertFalse(strict["healthy"])
+        self.assertTrue(any(d["code"] == "extra_root_entry" for d in strict["diagnostics"]))
+        (project / "raw/leak.txt").write_text("API_" + "KEY=" + synthetic + "\n", encoding="utf-8")
+        self.assertFalse(wiki.check()["healthy"])
+        self.assertTrue(any(d["code"] == "possible_secret" for d in wiki.check()["diagnostics"]))
 
     def test_stale_snapshot_and_lock_prevent_lost_updates(self):
         path = self.write("wiki/log.md", "before")

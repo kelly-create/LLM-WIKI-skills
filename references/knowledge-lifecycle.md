@@ -12,6 +12,14 @@ leave the native status unknown. Do not upgrade an inferred value into an observ
 5. Promote a durable verified conclusion into a topic or publish generalized experience.
 6. Mark stale, contradicted, superseded or deprecated knowledge so it cannot silently guide work.
 
+## Project knowledge and facts
+
+Not every useful record is an incident. Project facts, decisions and procedures use
+`record` with an existing kind and natural `content`, preserving the same evidence event,
+redaction, deduplication and verification rules. They remain observed candidates until a
+real check with new evidence is recorded through resolve. Read-only search/preflight never
+creates a library, and repeated recurrence or reuse never increases confidence.
+
 ## Failure lessons
 
 Capture symptoms/error signature, operation, environment, attempted method and observed

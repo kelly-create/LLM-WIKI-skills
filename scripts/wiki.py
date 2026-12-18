@@ -21,6 +21,7 @@ def parser():
         sub.add_argument("--format", choices=("json", "text"), default="text")
         if command in {"init", "check", "doctor"}:
             sub.add_argument("--allow-extra-root", action="store_true")
+            sub.add_argument("--strict-root", action="store_true", help="Require only the three knowledge directories at the root")
         if command == "init":
             sub.add_argument("--project-key", default="project")
             sub.add_argument("--purpose", default="Project knowledge base")
@@ -28,7 +29,6 @@ def parser():
             sub.add_argument("--project-root")
             sub.add_argument("--shared-root")
             sub.add_argument("--shared", action="store_true")
-            sub.add_argument("--strict-root", action="store_true", help="Compatibility alias; strict is the default")
             sub.add_argument("--force", action="store_true", help="Compatibility flag; existing knowledge is preserved")
         if command == "bind":
             sub.add_argument("--agent", choices=("codex", "claude", "generic", "all"), default="all")
@@ -73,11 +73,11 @@ def main(argv=None):
         cmd = args.command
         if cmd == "init":
             result = wiki.init(args.project_key, args.purpose, args.maintainer, args.project_root,
-                               args.shared_root, args.shared, args.allow_extra_root and not args.strict_root, args.force)
+                               args.shared_root, args.shared, args.allow_extra_root, args.force, args.strict_root)
         elif cmd == "bind":
             result = wiki.bind(args.agent, args.project_root)
         elif cmd in {"check", "doctor"}:
-            result = wiki.check(args.allow_extra_root, cmd == "doctor")
+            result = wiki.check(args.allow_extra_root, cmd == "doctor", args.strict_root)
             code = 0 if result["healthy"] else 1
         elif cmd in {"search", "preflight"}:
             context = input_json(args.context) if args.context else {}
@@ -98,7 +98,7 @@ def main(argv=None):
         elif cmd == "migrate":
             result = wiki.migrate(args.apply)
         else:
-            result = wiki.store.recover(args.operation_id, args.rollback, args.break_lock)
+            result = wiki.recover(args.operation_id, args.rollback, args.break_lock)
         result = {"schema_version": 2, "command": cmd, "status": "blocked" if code == 3 else "error" if code else "ok",
                   "diagnostics": [], "knowledge_ids": ([result["id"]] if "id" in result else [h["id"] for h in result.get("hits", [])]),
                   "evidence": [], **result}

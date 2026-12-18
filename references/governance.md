@@ -22,6 +22,16 @@ required for blocking. Unsupported or ambiguous checks are unknown, not pass.
 A host that enforces preflight must handle exit 3 as block and exit 2 as engine failure;
 unknown/warn are advisory, never automatic authorization.
 
+## Managed paths
+
+Reserved layer directories, runtime transactions and entry documents are checked for
+links, junctions and Windows reparse points before writes, reads and recovery. A replaced
+`raw/memory/`, `wiki/cards/`, `schema/.state/transactions/` or `AGENTS.md`/`CLAUDE.md`
+entry must fail instead of redirecting data into unrelated project files. Default project
+mode validation limits recursive scanning and secret detection to `raw/`, `schema/` and
+`wiki/`; unrelated project directories and `.env` are not read implicitly. Explicit
+sources are still verified.
+
 ## Collaboration and recovery
 
 Use one writer and stable operation IDs. Never overwrite a concurrent edit.

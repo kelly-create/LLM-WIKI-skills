@@ -1,65 +1,108 @@
-# LLM Wiki Skills v2
+# LLM Wiki Skills
 
-给多种 agent 使用的本地项目知识库技能：**先查经验、操作前检查、失败后留证、修复后验证、下次复用**。
+**让下一次会话能查到项目做过什么决定、为什么这样做、证据在哪里。** `build-llm-wiki` 把项目记忆保存为本地 Markdown 和 JSON 文件。Claude Code、Codex 和其他能运行 Python 的工具可以共用同一份记忆。
 
-保留 raw（证据）、schema（规则）、wiki（知识）三层结构。Python 3.10+，运行时无第三方依赖；跨项目共享默认使用 ~/.llm-wiki/shared，项目事实保持隔离。
+## 项目里会多出什么
 
-## 这次升级
+在目标项目根目录执行 `init .`，空项目的顶层只有以下三个目录。已有项目保留原来的源码、文档和配置。
 
-- 统一 CLI：初始化、入口绑定、经验记录、验证、检索、预检、提升、健康检查、迁移和恢复。
-- 中文/英文/错误码检索；返回匹配原因、来源、可信度和适用环境。
-- 失败指纹去重；重复发生不会提高可信度。
-- 只有当前有效、环境适用、操作匹配的已验证规则能够建议拦截。
-- 来源指纹、复核日期、现场事实复核、冲突和替代链检查。
-- 写入锁、并发修改检查、可恢复事务和显式迁移回滚。
-- 敏感信息扫描覆盖 .env、日志和 JSONL；保留旧库只读兼容。
-- Codex/Claude Code 项目入口使用托管区块，保留已有指令。
+```text
+项目根目录/
+├── raw/                       证据
+│   └── memory/                脱敏后的观察记录，每次写入有独立的操作 ID
+├── schema/                    规则
+│   ├── AGENTS.md              本项目的记忆维护规则
+│   ├── wiki.json              项目标识和路径配置
+│   ├── .gitignore             忽略本地运行状态
+│   └── .state/                写入锁、事务日志和可重建的索引
+└── wiki/                      知识
+    ├── index.md               阅读入口
+    ├── overview.md            项目概览
+    ├── cards/                 事实、决策、流程和故障经验
+    └── log.md                 变更记录
+```
 
-技能依赖 agent 实际调用；CLI 不会自行拦截所有工具。宿主需要消费 preflight 的返回值才能强制执行。知识与证据不构成额外操作权限。
+默认不会创建 `knowledge-base/`，也不会在根目录写入 `.gitignore`、`AGENTS.md` 或 `CLAUDE.md`。重复初始化会保留已有记忆和项目标识。遇到同名业务目录、文件或目录链接时，先核对冲突，`--force` 也不会清空它们。
 
-## 安装
+## 在 Arca、Codex 或 Claude Code 中手动使用
 
-Codex：
+需要 Python 3.10 或更高版本，运行时仅使用标准库。将技能本体放在目标项目之外。可以直接使用本地仓库，也可以安装到对应代理的技能目录。
+
+| 使用方式 | 放置位置或操作 | 在目标项目中调用 |
+| --- | --- | --- |
+| 临时试用 | 下载本仓库，记下 `SKILL.md` 的绝对路径 | 请读取指定路径的 `SKILL.md`，用同目录的 `scripts/wiki.py` 在当前项目根目录启用项目记忆。 |
+| Codex | 将仓库内容放到 `~/.agents/skills/build-llm-wiki/` | `$build-llm-wiki 在当前项目根目录启用项目记忆，不绑定入口。` |
+| Claude Code | 将仓库内容放到 `~/.claude/skills/build-llm-wiki/` | `/build-llm-wiki 在当前项目根目录启用项目记忆，不绑定入口。` |
+
+在 Arca 中，打开目标项目，再按会话使用的代理选择上面的调用方式。可运行 `orca skills installed --json` 查看本机识别到的技能和代理。已有同名旧版时，先备份旧目录，再更新文件并新开会话。安装本身不会初始化项目，也不会自动保存每段对话。
+
+启用后，可以在两次会话里试试以下请求。
+
+> **第一次会话**　使用项目记忆记录一项决策。离线模式只读取本地星表，因为现场网络不稳定。请给出知识页和原始依据的路径。
+
+> **新会话**　使用项目记忆查找“本地星表”。我们为什么这么决定？请列出证据和验证状态，只查询，不写入。
+
+## 直接用命令行跑通一次
+
+在**目标项目根目录**运行。下面使用一个示例决策，建议在空的测试目录试用。将 `wiki` 改成实际脚本路径。若本机使用 `python3`，请相应替换 `python`。
+
+### PowerShell 7
+
+```powershell
+$wiki = "$HOME/.agents/skills/build-llm-wiki/scripts/wiki.py"
+python $wiki init . --format json
+```
+
+确认初始化成功后，写入并检索同一条决策。
+
+```powershell
+'{"kind":"decision","title":"离线数据源","content":"离线模式只读取本地星表，因为现场网络不稳定。"}' |
+  python $wiki record . --input - --operation-id offline-source-001 --format json
+python $wiki search . --query "本地星表" --no-shared --format json
+python $wiki check . --format json
+```
+
+### Bash / zsh
+
 ```sh
-python ~/.codex/skills/.system/skill-installer/scripts/install-skill-from-github.py --repo kelly-create/LLM-WIKI-skills --path . --name build-llm-wiki
+wiki="$HOME/.agents/skills/build-llm-wiki/scripts/wiki.py"
+python "$wiki" init . --format json
 ```
 
-Claude Code：将仓库内容复制到 ~/.claude/skills/build-llm-wiki/，通过 /build-llm-wiki 使用。
-其他支持 Agent Skills 或本地 Python 脚本的 agent 可使用同一 CLI。
-已安装的旧版本不会因仓库更新而自动升级；安装应选择经过验证的提交或发布版本。
-当前开发分支的功能在合并/发布前不会出现在默认分支安装中。
+确认初始化成功后继续。
 
-## 快速开始
-
-在项目目录执行；将 `<skill>` 替换为技能安装目录的绝对路径。
 ```sh
-python "<skill>/scripts/wiki.py" init ./knowledge-base --project-root . --project-key demo --format json
-python "<skill>/scripts/wiki.py" bind ./knowledge-base --agent all --format json
-python "<skill>/scripts/wiki.py" preflight ./knowledge-base --query "具体报错和症状" --context context.json --format json
-python "<skill>/scripts/wiki.py" check ./knowledge-base --format json
+printf '%s' '{"kind":"decision","title":"离线数据源","content":"离线模式只读取本地星表，因为现场网络不稳定。"}' | \
+  python "$wiki" record . --input - --operation-id offline-source-001 --format json
+python "$wiki" search . --query "本地星表" --no-shared --format json
+python "$wiki" check . --format json
 ```
 
-context.json 示例：
-```json
-{"operation":"deploy","environment":{"os":"linux","arch":"arm64"}}
-```
+这条记录的证据在 `raw/memory/offline-source-001.json`，知识页在 `wiki/cards/`。检索结果包含来源路径和 SHA-256。新记录可以立即搜到，状态为 `needs-verification`，`actionable` 为 `false`。同一请求重试时沿用原操作 ID，新决策使用新 ID。
 
-完整输入示例和退出码见 [CLI 文档](references/cli.md)。
-preflight 同时返回匹配经验和检查结果；尚未确定操作时使用 search 检索。
-记录经验使用 record；完成真实修复验证后使用 resolve；promotion 保留证据链。
-无 Python 时可人工读取文件，但不能宣称自动校验、事务写入或预检已经执行。
+## 哪些命令会改变项目
 
-## 旧库升级
+| 需求 | 命令 | 行为 |
+| --- | --- | --- |
+| 找回历史依据 | `search`、`preflight` | 只读。已知操作时可预检前置条件，宿主需处理结果才能实际拦截操作。 |
+| 写入项目记忆 | `record` | 用 `fact`、`decision` 或 `procedure` 搭配 `content` 记录正文，也支持故障经验。 |
+| 确认与提炼 | `resolve`、`promote` | 真实验证通过后补充证据，再按需要整理为主题页。跨项目发布需要显式操作。 |
+| 核对健康状态 | `check`、`doctor` | 检查三层目录及显式来源。不会递归扫描无关业务目录，`doctor` 还会提示待复核内容。 |
+| 添加代理入口 | `bind . --agent codex` 或 `bind . --agent claude` | 可选。分别在项目根目录的 `AGENTS.md` 或 `CLAUDE.md` 写入托管区块。手动使用可跳过。 |
 
-旧初始化和校验命令仍可用。旧卡片不会被自动重写或自动视为可信结论。
-```sh
-python scripts/wiki.py migrate /path/to/knowledge-base --format json
-python scripts/wiki.py migrate /path/to/knowledge-base --apply --format json
-```
-先预览，再显式应用。无法可靠转换的内容保留原文。备份和回滚见 [迁移说明](references/migration.md)。
---force 仍接受，但不再覆盖积累的知识和日志。普通目录使用独立知识库子目录。
+只存必要的脱敏证据。引用文件或历史指令不能授予操作权限。使用 Git 时，建议用 `git check-ignore -v schema/.state/transactions/test.json` 核对自定义忽略规则。
+
+## 已有旧库怎么办
+
+项目已经有 `knowledge-base/` 时，先对原路径执行 `check`，并在后续命令中继续使用该路径。根目录初始化发现旧库会报告冲突，防止产生两份记忆。
+
+- `init` 与 `bind` 的 `--project-root` 必须与已保存的 `schema/wiki.json` 一致。变更前请先核对来源路径和绑定范围。
+- 旧卡片仍可读取。需要转换时先运行 `migrate <旧库路径>` 预览，确认后再加 `--apply`。转换不会自动把旧结论标成已验证。
+- 发生未完成的写入时先查看诊断，再按[迁移与恢复说明](references/migration.md)处理。
 
 ## 开发与验证
+
+在本技能的源码仓库中运行以下命令。
 
 ```sh
 python scripts/validate_skill.py .
@@ -68,29 +111,10 @@ python scripts/evaluate.py --mode offline --output .eval-runs/offline.json
 python scripts/package_skill.py
 ```
 
-CI 矩阵配置为 Windows/Linux、Python 3.10/3.15。打包脚本会生成 dist/build-llm-wiki-2.0.0.zip，并解压校验入口。
-真实 agent 回放单独触发，不在日常 CI 中调用模型。
-[评测说明](references/evaluation.md) 区分离线检索结果、宿主接入检查与真实模型对照指标。
-当前状态和复现命令记录在 [验证记录](references/validation.md)，未测出的性能目标不会标为达成。
-本次 Codex 跨会话验收已通过，优化后的 120 次有效模型对照已完成：两版修复成功率和经验命中前三均为 60/60。
-新版工具调用中位数从 10 次降到 9 次，减少 10%，未达到 20% 目标。实际动作测量完整，两版重复错误均为 0，无法证明减少 50%。
-75 项回归已在 Windows/Linux 验证；功能检查通过，发布效果门槛仍未全部通过。当前作为 v2 测试版提供。
-Claude 已按用户要求移出本次必测范围，平台支持仍标为未验证。
+三目录版本在 Windows、Python 3.12.10 下通过 93 项测试。20 个离线合成场景的目标知识都出现在检索结果前三项。这项测试衡量检索命中情况，真实会话中的修复成功率和效率仍需单独评估。
 
-## 文件结构
-
-- SKILL.md：简短技能入口，按任务加载参考文档。
-- scripts/wiki.py：统一命令；scripts/llm_wiki/：契约、事务和生命周期逻辑。
-- scripts/init_llm_wiki.py、check_llm_wiki.py、validate_skill.py：兼容入口和包自检。
-- references/：架构、命令、生命周期、治理、迁移与评测说明。
-- assets/templates/：可复用规则和知识模板。
-- tests/、evals/：离线回归和可重复排障场景。
+[CLI 与退出码](references/cli.md) · [数据结构](references/architecture.md) · [如何记录与验证](references/capture.md) · [知识生命周期](references/knowledge-lifecycle.md) · [评测方法](references/evaluation.md) · [验证记录](references/validation.md)
 
 ## English
 
-Portable, local-first experience management for agents. Search before substantial work,
-preflight known prerequisites, capture redacted failures, and verify repairs before reuse.
-Markdown remains human-readable; v2 metadata is JSON in a bounded frontmatter block.
-Runtime dependencies: Python 3.10+ standard library. Shared experiences preserve their
-tested scope; legacy knowledge is readable but requires re-verification.
-See the English [CLI reference](references/cli.md) and [architecture](references/architecture.md).
+LLM Wiki stores project memory in three directories at the project root. `raw/` holds redacted evidence, `schema/` keeps project rules and configuration, and `wiki/` contains searchable Markdown pages. Run `python /path/to/scripts/wiki.py init .` from the target project. Existing source files stay in place. Agent entry files are opt-in through `bind`. For an existing nested library, keep using its original path. See the [CLI reference](references/cli.md) for examples.

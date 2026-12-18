@@ -18,9 +18,28 @@ Rollback restores original UTF-8 bytes and removes files created by that transac
 unless later edits conflict. Recovery never destroys such later edits.
 The returned migration result includes rollback_argv with the complete rollback command.
 
-Old init/check entrypoints remain available. Strict root validation is now consistent with
-init; use --allow-extra-root explicitly where needed. --force remains accepted but preserves
-existing knowledge instead of replacing accumulated logs or rules.
+Old init/check entrypoints remain available. `--strict-root` and `--allow-extra-root`
+remain supported for dedicated-library roots; in a project root default init/check/doctor
+allow existing project files and scan only the three layers. `--force` remains accepted
+but preserves existing knowledge instead of replacing accumulated logs or rules.
+New initializers ignore runtime state with `schema/.gitignore` instead of creating a root
+`.gitignore`.
+
+Old three-layer libraries can be initialized in place at their own path. An old library's
+v1 markers are recognized only when genuine template markers span at least two layers and
+each non-empty layer is owned (the v1 raw marker is `raw/memory/index.md`), so ordinary
+project directories named `raw/`, `schema/` or `wiki/` are treated as conflicts. If a
+project contains an old `knowledge-base/` library (including linked/junction layer anomalies),
+`init .` refuses to create a parallel library, migrate or delete it. Choose the old library
+path or a unique root. Explicit `init --project-root` and `bind --project-root` must match
+the persisted `project_root` and fail early on mismatch; there is no automatic migration.
+
+To point an existing v2 nested library at its parent project root after confirming that is
+intended, manually edit `schema/wiki.json` (for example change `"project_root": "."` to
+`"project_root": ".."` for a library in `knowledge-base/`), then run `bind
+knowledge-base --project-root .`. Existing v2 libraries created with matching
+`--project-root` need no edit. Nested binding keeps transaction state in the library's
+`schema/.state/` without creating host `schema/` or editing host `.gitignore`.
 
 A Python-less agent can read the knowledge manually, but cannot claim that CLI validation,
 write locking, migration backup or preflight enforcement ran.

@@ -109,9 +109,10 @@ def export_legacy(wiki, baseline):
                      "Maintainer: TODO": "Maintainer: agents"}.items():
         rendered = rendered.replace(old, new)
     (wiki.root / "schema/AGENTS.md").write_text(rendered, encoding="utf-8")
-    # This file is emitted by the v2 initializer, not by the baseline initializer.
-    # Do not manufacture an extra-root failure in the v1 comparison.
+    # These files are emitted by the v2 initializer, not by the baseline initializer.
+    # Do not manufacture an extra-root or ignore-file difference in the v1 comparison.
     (wiki.root / ".gitignore").unlink(missing_ok=True)
+    (wiki.root / "schema/.gitignore").unlink(missing_ok=True)
 
 
 def agent_runs(cases, workspace, adapter, judge, baseline, repetitions):

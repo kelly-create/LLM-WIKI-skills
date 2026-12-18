@@ -14,6 +14,9 @@ This knowledge base separates source material, structured knowledge, and agent r
 - `wiki/`: durable summaries and reusable facts.
 - `schema/`: rules and constraints.
 
+When enabled at the project root, these three directories are the only added root
+entries. Transactions and indexes stay inside them; `schema/.state/` is ignored.
+
 ## Current State
 
 - Status: active

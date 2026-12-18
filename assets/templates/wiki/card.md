@@ -22,6 +22,8 @@
 # Experience title
 
 Use record to populate IDs, evidence and fingerprints automatically.
+Facts, decisions and procedures use a simple `content` body; failure records keep the sections below.
+Unverified content remains a candidate until real evidence is added with resolve.
 
 ## Symptoms
 

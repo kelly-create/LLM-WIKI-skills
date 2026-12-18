@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sys
 from datetime import date, datetime, timezone
@@ -87,6 +88,22 @@ def require_safe(text: str):
         raise WikiError("possible sensitive content; redact before writing")
 
 
+def is_link_or_junction(path: Path) -> bool:
+    """Detect symlinks and Windows junctions without following them."""
+    try:
+        if path.is_symlink():
+            return True
+        if hasattr(path, "is_junction") and path.is_junction():
+            return True
+        if os.name == "nt":
+            import stat
+            attributes = getattr(os.lstat(path), "st_file_attributes", 0)
+            return bool(attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+        return False
+    except FileNotFoundError:
+        return False
+
+
 def safe_path(root: Path, relative: str) -> Path:
     if not isinstance(relative, str) or not relative or "\x00" in relative:
         raise WikiError("invalid relative path")
@@ -97,6 +114,25 @@ def safe_path(root: Path, relative: str) -> Path:
     if not target.is_relative_to(root.resolve()):
         raise WikiError("path escapes permitted root")
     return target
+
+
+def no_link_path(root: Path, relative: str) -> Path:
+    """Resolve a managed path only when no component is a link or junction."""
+    if not isinstance(relative, str) or not relative or "\x00" in relative:
+        raise WikiError("invalid relative path")
+    normalized = relative.replace("\\", "/")
+    if Path(normalized).is_absolute() or re.match(r"^[A-Za-z]:", normalized) or normalized.startswith(("/", "\\")):
+        raise WikiError("absolute reference is not allowed")
+    current = root.resolve()
+    for part in Path(normalized).parts:
+        if part in ("", "."):
+            continue
+        if part == "..":
+            raise WikiError("path escapes permitted root")
+        current = current / part
+        if is_link_or_junction(current):
+            raise WikiError("path contains a link or junction: " + relative)
+    return safe_path(root, relative)
 
 
 def valid_date(value) -> bool:
@@ -155,7 +191,7 @@ def source_errors(source, root: Path, project_root: Path) -> list[str]:
         return ["invalid source type"]
     if kind in {"file", "project_file"}:
         try:
-            path = safe_path(root if kind == "file" else project_root, source.get("path"))
+            path = no_link_path(root if kind == "file" else project_root, source.get("path"))
             if not path.is_file():
                 return ["source file missing"]
             expected = source.get("sha256")
@@ -258,7 +294,7 @@ def metadata_errors(meta: dict, root: Path, project_root: Path, check_sources: b
                 try:
                     if rule.get("base", "project") not in ("project", "knowledge"):
                         raise WikiError("invalid base")
-                    safe_path(project_root if rule.get("base", "project") == "project" else root, rule.get("path"))
+                    no_link_path(project_root if rule.get("base", "project") == "project" else root, rule.get("path"))
                 except WikiError:
                     errors.append("invalid rule path")
             if condition == "file_exists" and not isinstance(rule.get("expect", True), bool):
@@ -292,7 +328,7 @@ def legacy_errors(doc: dict, root: Path) -> list[str]:
     source = meta.get("Source", "").strip("`")
     if source.startswith("raw/"):
         try:
-            if not safe_path(root, source).is_file():
+            if not no_link_path(root, source).is_file():
                 errors.append("legacy source file missing")
         except WikiError:
             errors.append("legacy source outside root")
@@ -303,19 +339,29 @@ def legacy_errors(doc: dict, root: Path) -> list[str]:
     return errors
 
 
-def content_files(root: Path):
-    for path in sorted(root.rglob("*")):
-        if any(part in {".git", ".state", ".eval-runs", ".test-tmp", "__pycache__", ".venv", "node_modules"} for part in path.relative_to(root).parts):
+def content_files(root: Path, bases=None, skip_links=False):
+    roots = [root / base for base in bases] if bases is not None else [root]
+    for base in roots:
+        if not base.is_dir() or (skip_links and is_link_or_junction(base)):
             continue
-        if path.is_file():
-            # Never follow symlinks outside the permitted tree.
-            safe_path(root, path.relative_to(root).as_posix())
-            yield path
+        for path in sorted(base.rglob("*")):
+            relative = path.relative_to(root).as_posix()
+            if any(part in {".git", ".state", ".eval-runs", ".test-tmp", "__pycache__", ".venv", "node_modules"} for part in path.relative_to(root).parts):
+                continue
+            if path.is_file():
+                if skip_links:
+                    try:
+                        no_link_path(root, relative)
+                    except WikiError:
+                        continue
+                # Never follow symlinks outside the permitted tree.
+                safe_path(root, relative)
+                yield path
 
 
-def scan_secrets(root: Path) -> list[dict]:
+def scan_secrets(root: Path, bases=None, skip_links=False) -> list[dict]:
     diagnostics = []
-    for path in content_files(root):
+    for path in content_files(root, bases=bases, skip_links=skip_links):
         try:
             data = path.read_bytes()
             if b"\x00" in data[:8192]:
@@ -335,8 +381,12 @@ def link_errors(root: Path) -> list[dict]:
         stems.setdefault(page.stem, []).append(page)
     errors = []
     for page in pages:
-        safe_path(root, page.relative_to(root).as_posix())
-        text = page.read_text(encoding="utf-8")
+        relative = page.relative_to(root).as_posix()
+        try:
+            target_page = no_link_path(root, relative)
+        except WikiError:
+            continue
+        text = target_page.read_text(encoding="utf-8")
         # Code examples do not create links.
         text = re.sub(r"(?ms)^(```|~~~).*?^\1[^\n]*$", "", text)
         for target in re.findall(r"\[\[([^\]]+)\]\]", text):
